@@ -1,0 +1,20 @@
+Fake files written to tests/fake_data
+PASS  Fake_Aging_Report_10.20.2026.xlsx        -> Fake_Aging_Report_10.20.2026_REDACTED.xlsx
+      changes=354  fake-PHI leaks=none  log leaks=0  billing fields kept=['AlohaCare', 'HMSA QUEST', '97153', '97151', 'CLM2026000', 'Rbt Staffmember', '625', 'Denied', '91-120']
+PASS  Fake_Appeal_Testy_Fakerson.docx          -> Fake_Appeal_TeFa_REDACTED.docx
+      changes=16  fake-PHI leaks=none  log leaks=0  billing fields kept=['97153', 'CLM2026000', 'Rbt Staffmember']
+PASS  Fake_Billing_Report.csv                  -> Fake_Billing_Report_REDACTED.csv
+      changes=72  fake-PHI leaks=none  log leaks=0  billing fields kept=['AlohaCare', 'HMSA QUEST', '97153', '97151', 'CLM2026000', 'Rbt Staffmember', '625']
+PASS  Fake_Claims_Old.xls                      -> Fake_Claims_Old_REDACTED.xlsx
+      changes=12  fake-PHI leaks=none  log leaks=0  billing fields kept=['AlohaCare', 'HMSA QUEST', '97153', '97151', '625', 'Denied']
+PASS  Fake_EOB.pdf                             -> Fake_EOB_REDACTED.pdf
+      changes=7  fake-PHI leaks=none  log leaks=0  billing fields kept=['97153', 'CLM2026000', 'Rbt Staffmember']
+
+Tax & financial mode:
+PASS Fake 2025 Return.pdf  changes=38 leaks=none lost=none picture-warning=True
+PASS Fake Statement.pdf  changes=3 leaks=none lost=none picture-warning=False
+PASS Fake 2025 Return.pdf names changes=41 leaks=none lost=none picture-warning=True
+
+TAX MODE ALL PASS
+
+ALL PASS

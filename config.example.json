@@ -1,0 +1,29 @@
+{
+  "_help": "Settings for PHI Redactor. Edit with TextEdit, save, and the next file you redact uses them. Use true/false (lower case).",
+  "initials": {
+    "first_letters": 2,
+    "last_letters": 2
+  },
+  "blank_text": "[REDACTED]",
+  "redact_diagnosis": true,
+  "keep_claim_number": true,
+  "redact_group_number": true,
+  "redact_city_zip": true,
+  "scan_free_text": true,
+  "text_rules": {
+    "dob": true,
+    "ssn": true,
+    "email": true,
+    "phone": true,
+    "labeled_id": true,
+    "labeled_name": true,
+    "known_names": true,
+    "address": true,
+    "long_number": true,
+    "diagnosis_code": true
+  },
+  "_help_headers": "Add lower-case words here if a report uses column names the tool doesn't recognize. Example: \"extra_blank_headers\": [\"auth holder\", \"payer id\"]",
+  "extra_name_headers": [],
+  "extra_blank_headers": [],
+  "extra_keep_headers": []
+}

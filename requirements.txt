@@ -1,0 +1,5 @@
+# Runtime add-ons (all run locally; none of them send data anywhere)
+openpyxl>=3.1      # read/write .xlsx (keeps formatting and formulas)
+xlrd>=2.0.1        # read old .xls
+python-docx>=1.1   # read/write Word .docx
+pymupdf>=1.24      # read text PDFs and apply true (permanent) redactions

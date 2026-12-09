@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>PHI Redactor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+ :root{--teal:#0b7a75;--teal2:#e6f4f3;--red:#b42318;--amber:#fff6e0;--g:#667085}
+ body{font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;margin:0;background:#f7f8fa;color:#1d2939}
+ header{background:var(--teal);color:#fff;padding:18px 28px}
+ header h1{margin:0;font-size:24px} header p{margin:4px 0 0;opacity:.9;font-size:14px}
+ main{max-width:980px;margin:22px auto;padding:0 18px}
+ .card{background:#fff;border:1px solid #e4e7ec;border-radius:12px;padding:20px 22px;margin-bottom:18px}
+ h2{font-size:19px;margin:0 0 10px} .step{display:inline-block;background:var(--teal);color:#fff;border-radius:50%;width:26px;height:26px;text-align:center;line-height:26px;margin-right:8px;font-size:15px}
+ button{font:inherit;border-radius:8px;border:1px solid #d0d5dd;background:#fff;padding:9px 16px;cursor:pointer}
+ button.primary{background:var(--teal);color:#fff;border-color:var(--teal);font-weight:600}
+ button.big{font-size:18px;padding:13px 26px}
+ button:disabled{opacity:.5;cursor:default}
+ input[type=text]{font:inherit;padding:8px 10px;border:1px solid #d0d5dd;border-radius:8px;width:60%}
+ table{border-collapse:collapse;width:100%;font-size:14px;margin:8px 0 14px}
+ th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #eaecf0;vertical-align:middle}
+ th{background:#f2f4f7;font-weight:600}
+ tr.red td{background:#fdf2f1} tr.ini td{background:var(--teal2)}
+ select{font:inherit;font-size:14px;padding:3px}
+ .muted{color:var(--g);font-size:14px} .warn{background:var(--amber);border:1px solid #f5d38a;border-radius:8px;padding:10px 12px;margin:8px 0}
+ .err{background:#fdecea;border:1px solid #f4b4ae;color:var(--red);border-radius:8px;padding:10px 12px;margin:8px 0}
+ .ok{background:#ecfdf3;border:1px solid #abefc6;border-radius:8px;padding:14px;margin:8px 0}
+ .pill{display:inline-block;background:#f2f4f7;border-radius:10px;padding:1px 8px;font-size:13px}
+ details summary{cursor:pointer;color:var(--teal);margin:6px 0}
+ #drop{border:2px dashed #b9c4d0;border-radius:12px;padding:14px;text-align:center;color:var(--g);margin-top:14px}
+ .hidden{display:none}
+</style></head>
+<body>
+<header><h1>PHI Redactor</h1>
+<p>Runs only on this Mac. Nothing is uploaded. Your original file is never changed.</p></header>
+<main>
+ <div class="card" id="pickCard">
+  <h2><span class="step">1</span>Choose a file</h2>
+  <p>Excel (.xlsx, .xls), CSV, Word (.docx) or a text PDF.</p>
+  <button class="primary big" id="pickBtn">Choose a file…</button>
+  <div id="drop">Tip: you can also drag a file onto the <b>PHI Redactor</b> icon on your Desktop.</div>
+  <details><summary>Or type/paste the file's full path</summary>
+   <input type="text" id="pathBox" placeholder="/Users/you/Downloads/report.xlsx"> <button id="pathBtn">Check this file</button>
+  </details>
+  <div id="pickMsg"></div>
+ </div>
+
+ <div class="card hidden" id="previewCard">
+  <h2><span class="step">2</span>Check what will be removed</h2>
+  <p>File: <b id="fname"></b> <span class="pill" id="ftype"></span></p>
+  <div id="modeBox" class="hidden" style="margin:8px 0;padding:10px;border:1px solid #ccc;border-radius:8px">
+   <b>PDF type:</b>
+   <select id="mode">
+    <option value="auto">Automatic (pick for me)</option>
+    <option value="tax">Tax &amp; financial documents (tax returns, K-1s, bank/loan statements)</option>
+    <option value="standard">Client / billing reports (PHI)</option>
+   </select>
+   <span class="pill" id="modeNow"></span>
+   <div id="namesBox" class="hidden" style="margin-top:6px">Names to hide (only used if "Names" is checked below; separate with commas):<br>
+    <input type="text" id="names" style="width:100%" placeholder="e.g. First Last, Business Name LLC"></div>
+  </div>
+  <div id="warnings"></div>
+  <p class="muted">Rows in <span style="background:#fdf2f1">pink</span> get removed, rows in <span style="background:var(--teal2)">green</span> become initials.
+   Change any dropdown if something looks wrong, then press <b>Update counts</b>.</p>
+  <div id="tables"></div>
+  <h3 style="font-size:16px">Also look inside other text (notes, comments, titles)</h3>
+  <div id="rules"></div>
+  <div id="other" class="muted"></div>
+  <p><button id="recheck">Update counts</button></p>
+ </div>
+
+ <div class="card hidden" id="goCard">
+  <h2><span class="step">3</span>Make the redacted copy</h2>
+  <p class="muted">A new file ending in <b>_REDACTED</b> (or <b>- REDACTED.pdf</b> for tax/financial PDFs) is saved in the same folder as the original, plus a short log (counts only, no patient info).</p>
+  <button class="primary big" id="goBtn">Create redacted copy</button>
+  <div id="result"></div>
+ </div>
+ <p class="muted" style="text-align:center">Always open the _REDACTED file and spot-check it before sharing.
+  &nbsp;·&nbsp; <a href="#" id="quit">Close PHI Redactor</a></p>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const api = async (url, body) => {
+  const opt = {headers:{"X-PHI":"1","Content-Type":"application/json"}};
+  if (body !== undefined) { opt.method = "POST"; opt.body = JSON.stringify(body); }
+  const r = await fetch(url, opt); return r.json();
+};
+let current = null, report = null;
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function overrides(){
+  const cols = {}, rules = {};
+  document.querySelectorAll("select[data-col]").forEach(s => cols[s.dataset.col] = s.value);
+  document.querySelectorAll("input[data-rule]").forEach(c => rules[c.dataset.rule] = c.checked);
+  return {columns: cols, text_rules: rules, mode: $("#mode").value, names: $("#names").value};
+}
+
+async function analyze(path, ov){
+  if (!ov) $("#mode").value = "auto";
+  $("#pickMsg").innerHTML = '<p class="muted">Reading the file…</p>';
+  $("#result").innerHTML = "";
+  const rep = await api("/api/analyze", {path, overrides: ov});
+  if (!rep.ok){ $("#pickMsg").innerHTML = '<div class="err">'+esc(rep.error)+'</div>';
+    $("#previewCard").classList.add("hidden"); $("#goCard").classList.add("hidden"); return; }
+  $("#pickMsg").innerHTML = ""; current = rep.path; report = rep; render(rep);
+}
+
+function render(rep){
+  $("#fname").textContent = rep.file_name; $("#ftype").textContent = rep.format.toUpperCase();
+  $("#modeBox").classList.toggle("hidden", rep.format !== "pdf");
+  $("#modeNow").textContent = rep.pdf_mode === "tax" ? "Using: Tax & financial" : (rep.pdf_mode ? "Using: Client / billing" : "");
+  $("#namesBox").classList.toggle("hidden", rep.pdf_mode !== "tax");
+  $("#warnings").innerHTML = rep.warnings.map(w => '<div class="warn">⚠️ '+esc(w)+'</div>').join("");
+  const acts = rep.action_labels;
+  let html = "";
+  if (!rep.tables.length) html = '<p class="muted">No tables found. The whole text will be scanned for PHI patterns (below).</p>';
+  for (const t of rep.tables){
+    const hdr = t.header_row === null ? "no header row found, so every cell is scanned for PHI patterns" : "headers found on row " + (t.header_row+1);
+    const important = t.columns.filter(c => c.action !== "keep" || c.count);
+    const kept = t.columns.filter(c => !(c.action !== "keep" || c.count));
+    const row = c => `<tr class="${c.action==='blank'?'red':c.action==='initials'?'ini':''}"><td>${esc(c.letter)}</td><td>${esc(c.header)||'<span class="muted">(blank)</span>'}</td>
+      <td>${esc(c.category_label)}</td><td><select data-col="${esc(c.id)}">${Object.entries(acts).map(([k,v]) => `<option value="${k}" ${k===c.action?'selected':''}>${esc(v)}</option>`).join("")}</select></td>
+      <td>${c.count}</td></tr>`;
+    html += `<h3 style="font-size:16px;margin-bottom:2px">${esc(t.label)}</h3><div class="muted">${hdr}</div>
+      <table><tr><th>Col</th><th>Header</th><th>Looks like</th><th>What to do</th><th>Cells changed</th></tr>${important.map(row).join("")}</table>`;
+    if (kept.length) html += `<details><summary>${kept.length} column(s) kept as is (payer, CPT, units, amounts, dates of service, provider…) — click to review</summary>
+      <table><tr><th>Col</th><th>Header</th><th>Looks like</th><th>What to do</th><th>Cells changed</th></tr>${kept.map(row).join("")}</table></details>`;
+  }
+  $("#tables").innerHTML = html;
+  $("#rules").innerHTML = Object.entries(rep.text_rule_labels).map(([k,label]) =>
+    `<label style="display:block;margin:3px 0"><input type="checkbox" data-rule="${k}" ${rep.text_rules[k]?'checked':''}> ${esc(label)}
+     <span class="pill">${rep.text_findings[k]||0} found</span></label>`).join("");
+  $("#other").innerHTML = Object.entries(rep.other||{}).map(([k,v]) => esc(k)+": "+v).join("<br>");
+  $("#previewCard").classList.remove("hidden"); $("#goCard").classList.remove("hidden");
+  $("#goBtn").disabled = false;
+}
+
+$("#pickBtn").onclick = async () => {
+  $("#pickBtn").disabled = true;
+  const r = await api("/api/pick"); $("#pickBtn").disabled = false;
+  if (r.error) $("#pickMsg").innerHTML = '<div class="err">'+esc(r.error)+'</div>';
+  if (r.path) { $("#mode").value = "auto"; analyze(r.path); }
+};
+$("#pathBtn").onclick = () => { const p = $("#pathBox").value.trim().replace(/^['"]|['"]$/g, ""); if (p) analyze(p); };
+$("#mode").onchange = () => current && analyze(current, {mode: $("#mode").value, names: $("#names").value});
+$("#recheck").onclick = () => current && analyze(current, overrides());
+$("#goBtn").onclick = async () => {
+  $("#goBtn").disabled = true; $("#result").innerHTML = '<p class="muted">Working…</p>';
+  const r = await api("/api/redact", {path: current, overrides: overrides()});
+  if (!r.ok){ $("#result").innerHTML = '<div class="err">'+esc(r.error)+'</div>'; $("#goBtn").disabled = false; return; }
+  $("#result").innerHTML = `<div class="ok">✅ Done! Saved <b>${esc(r.output_name)}</b> next to the original (${r.total_changes} items changed).
+     ${r.warnings.map(w => '<div class="warn">⚠️ '+esc(w)+'</div>').join("")}
+     <p><button class="primary" id="openOut">Open it to spot-check</button> <button id="reveal">Show in Finder</button> <button id="another">Redact another file</button></p>
+     <p class="muted">Please open the copy and look it over before you share it. A log was saved next to it.</p></div>`;
+  $("#openOut").onclick = () => api("/api/open", {path: r.output});
+  $("#reveal").onclick = () => api("/api/reveal", {path: r.output});
+  $("#another").onclick = () => { $("#previewCard").classList.add("hidden"); $("#goCard").classList.add("hidden"); window.scrollTo(0,0); };
+};
+$("#quit").onclick = async e => { e.preventDefault(); await api("/api/quit", {}); document.body.innerHTML = '<main><div class="card"><h2>PHI Redactor is closed.</h2><p>You can close this tab. Double-click the PHI Redactor icon to start it again.</p></div></main>'; };
+// Browsers don't reveal where a dropped file lives, so point people to the Desktop icon.
+document.addEventListener("dragover", e => e.preventDefault());
+document.addEventListener("drop", e => { e.preventDefault();
+  $("#pickMsg").innerHTML = '<div class="warn">Browsers can\'t tell this app where a dropped file lives. Drag the file onto the <b>PHI Redactor</b> icon on your Desktop instead, or press <b>Choose a file…</b>.</div>'; });
+// Files dropped on the Desktop icon arrive here.
+async function poll(){ try { const r = await api("/api/pending"); if (r.paths && r.paths.length) analyze(r.paths[r.paths.length-1]); } catch(e){} }
+poll(); setInterval(poll, 1500);
+</script>
+</body></html>
