@@ -1,0 +1,40 @@
+# Python environment and caches
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local settings (copy config.example.json to config.json to customize)
+config.json
+
+# Runtime files
+logs/
+outputs/
+*.app/
+
+# Data files: keep real spreadsheets and documents out of the repo
+*REDACTED*
+*_LOG.txt
+*.xlsx
+*.xlsm
+*.xls
+*.csv
+*.pdf
+*.docx
+*.doc
+
+# Generated fake test files
+tests/fake_data/
+tests/fake_tax/
+
+# macOS
+.DS_Store
+._*
+
+# Local screenshots
+previews/
+
+# Generated installer self-test output
+selftest.txt
+*.png.tmp

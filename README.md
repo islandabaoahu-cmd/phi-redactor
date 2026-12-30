@@ -1,210 +1,142 @@
-# PHI Redactor
+# PHI Redactor 2.0.0
 
-A small, **local-only** tool for macOS that makes a safe copy of a spreadsheet or document with
-protected health information (PHI) removed, so a clinic can share its data with payers, auditors,
-attorneys, or AI tools without exposing client information.
+PHI Redactor makes a local copy of a client document or personal bill, statement, insurance policy,
+or other document, hiding personal details while keeping the useful content. Review every copy before
+sharing it with another person or an AI assistant. **Automatic redaction does not catch everything.**
 
-Built for Island ABA, a small ABA therapy provider in Kaneohe, Hawaii, by its CEO, Jennifer Bishop.
+## Use it
 
-* **Runs 100% on your Mac.** The tool is a tiny web page served only on `127.0.0.1` (this computer).
-  It has no upload feature and makes no network calls. The installer uses the internet once, to download
-  four free Python libraries.
-* **Your original file is never changed.** You get a new file next to it named `…_REDACTED.xlsx`
-  (or `.csv`, `.docx`, `.pdf`; tax PDFs use `… - REDACTED.pdf`).
-* **Client names become initials**: the first 2 letters of the first name + the first 2 of the last name
-  (Alex Prado → **AlPr**). The length is configurable.
-* **You review before anything is written.** A preview lists every column and what will happen to it
-  (*Change to initials*, *Remove*, *Keep*, *Keep, but scan for PHI*), and you can change any of them.
+1. Open PHI Redactor and choose **Client PHI** or **Personal / Financial**.
+2. Choose a file, drop a file into the page, or paste text.
+3. Review the redacted copy. Expand **Change redaction settings** if needed. You can also add names
+   or other details to hide.
+4. Tick the box confirming that you checked the copy, then save, download, or copy it.
 
----
+Files chosen with the Mac file picker are saved next to the original as `…_REDACTED`, with a log
+containing counts and column labels. Files added by dropping or selecting them in the browser are downloaded after review.
+The original file is never changed.
 
-## Why it exists
+## What is hidden and what is kept
 
-A small clinic regularly has to send billing reports, aging reports, appeal letters and EOBs to
-insurance payers, auditors, attorneys and accountants. Those files are full of client names, dates of
-birth, member IDs and diagnoses. Online "redaction" services mean uploading that PHI to someone else's
-server. PHI Redactor does the work on the clinic's own computer, in a few clicks, and leaves the
-billing details that the other side actually needs (payer, CPT codes, units, amounts, dates of service).
-
-It also has a **Tax & financial mode** for PDFs such as tax returns, K-1s and bank or loan statements,
-which blacks out SSNs, EINs, bank numbers and similar identifiers while leaving dollar amounts alone.
-
-## How it works
-
-1. **Open a file**: drag it onto the **PHI Redactor** icon on the Desktop, or double-click the icon and
-   click **Choose a file…**. You can also use the command line (`redact_cli.py`).
-2. **Preview**: the local page shows each detected table, each column's header, what the tool thinks the
-   column is, and how many cells would change. Nothing is saved yet.
-3. **Redact**: click **Create redacted copy**. The copy and a short log are saved next to the original.
-   The log lists **counts and column headers only**, never the values that were removed.
-
-### Supported formats
-
-| Format | What happens |
-|---|---|
-| Excel `.xlsx` / `.xlsm` | Read and written with openpyxl; formatting and formulas are kept |
-| Old Excel `.xls` | Read with xlrd and saved as a new `.xlsx` copy (values only; colors and formulas aren't kept) |
-| CSV and plain text `.txt` | Redacted in place in a new copy; original encoding is kept |
-| Word `.docx` | Body, tables, headers, footers, footnotes, endnotes and comments are scanned |
-| Text PDFs | True, permanent PyMuPDF redactions (the text is removed, not just covered) |
-| Tax / financial PDFs | Separate mode (see below) that blacks out identifiers |
-
-### What it detects (client / billing mode, default settings)
-
-| Changed to initials | Removed (`[REDACTED]`) | Kept |
+| | Client PHI | Personal / Financial |
 |---|---|---|
-| Client / patient / member / subscriber / guardian / responsible-party names | Date of birth | Payer / insurance company name |
-| | SSN | CPT codes, modifiers, units |
-| | Member / subscriber / policy / Medicaid / insurance IDs, MRN, patient account # | Billed / paid / balance amounts |
-| | Group numbers | Dates of service, payment dates |
-| | Street address, city, ZIP | Claim status, denial reasons*, aging buckets |
-| | Phone numbers, email addresses | Claim numbers / ICN |
-| | Diagnosis codes (e.g., F84.0) and descriptions | Provider, BCBA, RBT and staff names, NPI, auth # |
+| Names | Client, patient, guardian and related names become initials, e.g. Alex Prado → AlPr | Detected account-holder and family names become consistent labels such as `[NAME 1]` |
+| Other hidden details | Cardholder names, dates of birth, SSNs, member and account IDs, remaining digits after "ending in", addresses, phones, emails, diagnoses, grouped credit card numbers | Addresses, phones, emails, SSNs, birth dates, account, member, policy, routing and card numbers |
+| Kept | Payers, CPT codes, units, amounts, service dates, provider and staff names, claim numbers (default settings) | Amounts, transaction and coverage dates, merchants, plan terms and line items |
 
-\*Text columns like Notes or Denial Reason are kept but **scanned**: any DOB, SSN, phone, email, address,
-ID number, diagnosis code or known client name inside them is removed.
+Personal / Financial mode uses neutral labels such as `[ADDRESS]`, `[EMAIL]` and `[ID 1]`.
+It removes whole account numbers, including the last four digits. This changes the previous financial
+mode, which kept names, phone numbers and the last four digits of some identifiers.
 
-It also cleans hidden places: cell comments, document properties (author, etc.), print headers/footers,
-email/phone links, sheet tab names that contain a client name, and the file name itself
-(`Appeal_Alex_Prado.docx` → `Appeal_AlPr_REDACTED.docx`).
+## Supported files
 
-"Known client names" means names the tool found in a name column (or after a label like "Client:" or
-"Patient:") in the same file. Those names are then replaced wherever else they appear in that file.
+| Input | Output |
+|---|---|
+| Excel `.xlsx` | `.xlsx`, preserving visible sheets and formatting |
+| Excel `.xlsm` | `.xlsx`, without macros |
+| Old Excel `.xls` | `.xlsx`, values only |
+| CSV, plain text, pasted text | CSV or plain text |
+| Word `.docx` | `.docx`, including redacted pictures |
+| PDF, including scanned and mixed PDFs | `.pdf` |
+| PNG, JPG, BMP, WebP and other common pictures | `.png` |
+| Multi-page TIFF | `.pdf` |
 
-### Tax & financial mode (PDFs)
+Both modes support these formats. HEIC photos are converted on a Mac with the built-in `sips` tool. Other systems need the
+optional Pillow HEIF library. Old `.doc` files must first be saved as `.docx`.
 
-For PDFs that look like IRS or Hawaii tax returns, K-1s, W-2s/1099s, or bank/loan statements (or when you
-pick this mode on the preview page), the tool:
+Text removed from PDFs is deleted from the PDF. Scanned pages and PDF pages containing pictures become
+flat images with solid boxes. Image output contains newly saved pixels without the original metadata.
+Word pictures that cannot be read are removed and flagged. Hidden spreadsheet sheets, comments, document
+metadata, Word tracked changes and hidden Word text are removed.
 
-* rebuilds each visual line of text **character by character**, so it can still find SSNs that tax
-  software splits into separate pieces, prints one digit per box, or draws out of reading order;
-* blacks out SSNs/ITINs, EINs, preparer PTINs, Identity Protection PINs and e-file PINs, bank routing,
-  account and loan numbers (keeping the last 4 digits when the number is long enough), dates of birth,
-  phone numbers, email addresses, street addresses and "City, HI ZIP", and other long ID numbers;
-* looks for digits just to the right of, or just below, an SSN/EIN/DOB label;
-* always blacks out the top-right "Your social security number" box when it finds that label there;
-* turns fillable form fields and annotations into page content first, so their values are redacted too;
-* optionally hides names you type into a "Names to hide" box (off by default);
-* **re-checks the saved copy** and warns you with "Do NOT share yet" if something that looks like an SSN
-  or another detector still matches;
-* leaves dollar amounts, line numbers, tax years and form numbers alone.
+## Privacy
 
-## Quick start (macOS)
+Documents are processed by a small web server on `127.0.0.1` only. The page, logo and scripts are
+bundled locally; the running app makes no outside requests. The installer needs internet access once
+to install dependencies. Review copies are kept in a private temporary folder and removed when you
+start another document, close the app normally, or when the process exits.
 
-1. Download or clone this repository.
-2. **Double-click `install.command`.**
-   * If macOS says it "can't be opened because it is from an unidentified developer":
-     **right-click** `install.command` → **Open** → **Open**.
-   * If it asks to install "command line developer tools", click **Install**, wait for it to finish,
-     then double-click `install.command` again.
-3. The installer copies the tool to `~/PHI-Redactor`, creates a private Python environment, runs the
-   self-test on fake data, and puts a **PHI Redactor** icon on your Desktop.
+## Install on macOS
 
-(Terminal option: `bash install.command`)
+1. **Right-click `install.command` → Open**, or run `bash install.command`.
+   Close PHI Redactor first.
+2. Follow the installer. It installs the app in `~/PHI-Redactor`. Before upgrading, it saves a
+   timestamped full backup beside that folder and keeps your existing settings. If installation or
+   the self-test fails, it restores the previous installation.
+   Existing launcher apps on the Desktop, in Desktop folders, or in your Applications folder are
+   updated where they are. A Desktop icon is created only if no launcher exists.
+3. On a Mac, pictures and scanned PDFs are read on the device by Apple's built-in Vision framework.
+   The installer adds the required Python packages; no separate OCR installation is needed.
+   On other systems, install Tesseract to read pictures and scans.
 
-**Use it**
+If OCR is unavailable, the app refuses standalone pictures and PDFs that need OCR. It removes pictures
+from Word documents and flags that removal.
 
-1. Drag a file onto the **PHI Redactor** icon, or double-click the icon and click **Choose a file…**.
-2. Check the **preview** and change any dropdown if needed.
-3. Click **Create redacted copy**, then open the new file and **spot-check it** before sharing.
-
-**Command line**
+## Command line
 
 ```bash
-~/PHI-Redactor/.venv/bin/python ~/PHI-Redactor/redact_cli.py "path/to/file.xlsx"
+~/PHI-Redactor/.venv/bin/python ~/PHI-Redactor/redact_cli.py "/path/to/file.pdf"
+~/PHI-Redactor/.venv/bin/python ~/PHI-Redactor/redact_cli.py "/path/to/bill.pdf" --financial
 ```
 
-Add `--yes` to skip the confirmation.
+The command shows a summary and asks before writing. Check the saved file before sharing it.
+Add `--yes` only when you will still review the resulting file yourself.
 
-**Other systems:** the redaction engine and `redact_cli.py` are plain Python and can run on Windows or
-Linux with the libraries in `requirements.txt`. The Desktop icon, installer and "Choose a file…" picker
-are macOS-only.
+The local web page uses port 8765 by default. To use another port for a separate preview:
+`python app.py --port 18765`.
 
 ## Settings
 
-Copy `config.example.json` to `config.json` in the tool folder (`~/PHI-Redactor/`) and edit it with
-TextEdit. Examples:
+Settings are read from `config.json` next to the app. If it does not exist, built-in defaults are used.
+Client-mode options include initials length, `redact_diagnosis`, `redact_group_number`,
+`redact_city_zip`, `keep_claim_number`, and extra column names under `extra_name_headers`,
+`extra_blank_headers` and `extra_keep_headers`. The installer keeps an existing `config.json`.
 
-* `"keep_claim_number": false` removes claim numbers too.
-* `"redact_diagnosis": false` keeps diagnosis codes.
-* `"initials": {"first_letters": 2, "last_letters": 2}` sets the initials length.
-* `"extra_name_headers"`, `"extra_blank_headers"`, `"extra_keep_headers"` let you add your own column names.
+## Compatibility with earlier public tax mode
 
-Most of these can also be changed for one file using the dropdowns on the preview page.
+When **Client PHI** is selected, a text PDF recognized as a tax form or financial document still uses
+the earlier public tax-specific rules. Those rules handle tax-form layouts, but they usually keep names
+and may keep the last four digits of account numbers. Choose **Personal / Financial** to hide those
+details as well. You can set `"pdf_mode": "standard"` in `config.json` to disable this automatic
+tax-specific handling.
 
-## Screenshots
+## Limits
 
-*Screenshot placeholder: the preview page (step 2), listing each column and what will happen to it.*
-*Screenshot placeholder: a fake billing report before and after redaction.*
-
-The screenshots above should be captured using the **fake** test files only (`tests/make_fake_data.py`),
-never real client files.
+- Names in free text can be missed, especially when they appear without a label or alone.
+  Add them under **Add names or other details to hide**.
+- OCR can miss handwriting, signatures, faces, small or faint print, angled photos, QR codes and barcodes.
+  Low-confidence OCR is flagged for manual review. A page without that flag still needs checking.
+- The tool may hide useful content that looks like a personal identifier.
+- Spreadsheet pictures and charts are removed. Check the preview for warnings.
+- Removing identifiers does not guarantee legal de-identification or HIPAA compliance.
 
 ## Tests
 
-The tests build **100% fake** files (made-up names like "Testy Fakerson", `example.com` emails and
-555 phone numbers), redact them, and check that no fake PHI survives while the billing fields remain.
-The tax-mode test also covers tricky layouts: one glyph per character, shuffled drawing order,
-underscores, dash-broken numbers, fillable form fields and picture-only pages.
+All tests generate made-up documents.
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt xlwt   # xlwt only to build the fake .xls
-.venv/bin/python tests/test_redaction.py
+python tests/test_redaction.py
+python tests/test_financial.py
+python tests/test_expanded.py
+python tests/test_vision.py
+python tests/test_taxmode.py
 ```
 
-## Limitations (please read)
-
-* **Always spot-check the redacted copy before sharing.** This tool is a strong helper, not a guarantee.
-* **Scanned PDFs (pictures of paper) can't be redacted** in client/billing mode; the tool refuses them.
-  In tax mode it warns you about picture-only pages, which you must check by hand.
-* **Pictures aren't checked.** Text inside images, screenshots or charts isn't read. Charts and images
-  are dropped from redacted spreadsheets. Word/PDF files with images get a warning.
-* **Names in free-written sentences** are caught only if that name also appears in a name column or after
-  a label like "Client:" / "Patient:" (or, in tax mode, if you type it in the names box). A name typed
-  alone in a note may slip through.
-* It may **over-redact** sometimes (e.g., a long number that looks like an ID). Change the dropdown and
-  click **Update counts**.
-* Old `.doc` files aren't supported: open them in Word and *Save As* `.docx` first.
-* Word tracked changes: accept or reject all changes before redacting (the tool warns you).
-* Column detection works from header names. Unusual headers may show as "Keep, but scan for PHI".
-
-## Project layout
-
-```
-app.py                 local web server (127.0.0.1 only) behind the browser page
-redact_cli.py          command-line version
-phi_redactor/core.py   detection rules, column classification, initials, known-name tracking
-phi_redactor/formats.py  readers/writers for xlsx, xls, csv, txt, docx, pdf, and the counts-only log
-phi_redactor/taxmode.py  tax & financial PDF mode
-phi_redactor/page.html   the preview / redact page
-install.command        macOS installer (builds the Desktop droplet with osacompile)
-run.sh                 starts the local server and opens the page
-tests/                 fake-data generator and end-to-end tests
-config.example.json    settings template
-```
+The OCR tests require Apple Vision on macOS or Tesseract on other systems. Some additional test fixtures use `xlwt` to create old Excel files.
 
 ## Uninstall
 
-Double-click `uninstall.command` (in the original folder, or `~/PHI-Redactor`). It removes the app only,
-not your files.
+Double-click `uninstall.command`. It removes the app, not your documents.
 
-## Troubleshooting
+## Changes in 2.0.0
 
-* **Nothing happens / page won't load:** double-click the Desktop icon again. It reopens the page.
-* **"Operation not permitted":** System Settings → Privacy & Security → Files and Folders, and turn on
-  access for PHI Redactor (or osascript/Python). Or move the file to your Desktop and try again.
-
-## Built with Grok
-
-Built with Grok in October 2026.
-
-## Disclaimer
-
-PHI Redactor is an aid, **not a guarantee** of de-identification or HIPAA compliance. Automated detection
-can miss information or remove too much. You are responsible for reviewing every redacted copy before
-sharing it and for meeting your organization's privacy and HIPAA obligations. The software is provided
-"as is", without warranty (see [LICENSE](LICENSE)).
+- New interface matching the Island ABA Report Auditor, with file, pasted-text and review steps.
+- Personal / Financial mode now hides personal names and contact details and supports more file types.
+- Client mode now removes grouped credit card numbers.
+- Local OCR for pictures and scanned PDFs in both modes, including pictures inside Word files.
+- More thorough removal of hidden document content.
+- Apple Vision OCR on macOS and an installer with automatic backup and restore.
 
 ## License
 
-[MIT](LICENSE) © 2026 Jennifer Bishop
+[MIT](LICENSE) © 2026. See the license file for copyright details.

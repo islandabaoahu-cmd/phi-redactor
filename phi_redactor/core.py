@@ -33,6 +33,7 @@ DEFAULT_CONFIG = {
         "known_names": True,    # client names found in name columns, anywhere else in the file
         "address": True,        # street addresses, "City, HI 96xxx", PO boxes
         "long_number": True,    # 9+ digit numbers / letter+7 digit IDs in free text
+        "credit_card": True,    # grouped credit / debit card numbers
         "diagnosis_code": True, # ICD-10 codes like F84.0 in free text
     },
     # Add your own header words here (lower case) if a report uses unusual column names.
@@ -51,6 +52,7 @@ TEXT_RULE_LABELS = {
     "known_names": "Client names found elsewhere in the file",
     "address": "Street addresses / ZIP codes",
     "long_number": "Long ID-like numbers (9+ digits)",
+    "credit_card": "Credit and debit card numbers",
     "diagnosis_code": "Diagnosis (ICD-10) codes in text",
 }
 
@@ -188,6 +190,8 @@ def classify_header(header, cfg):
         words = h.split()
         if "name" in words or len(words) <= 2:
             return "name"
+    if re.fullmatch(r"(?:primary |additional |joint )?card (?:member|holder|owner)(?: name)?|card(?:member|holder|owner)(?: name)?", h):
+        return "name"
     if h in ("name", "full name", "names"):
         return "name"
     return "unknown"
@@ -361,6 +365,71 @@ RX = {
     "long_number": re.compile(r"(?<![\d.$,\-/])\d{9,}(?![\d,]|\.\d)|\b[A-Z]{1,4}\d{7,}\b"),
     "diagnosis_code": re.compile(r"\b[A-TV-Z]\d{2}\.[0-9A-Z]{1,4}\b"),
 }
+# Payment cards, including groups separated by spaces, hyphens or dots.
+# Luhn validation is intentionally not required: a mistyped or misread card is still sensitive.
+_CARD_SEP = r"(?:[ \t\u00a0\u2000-\u200b\u202f\u205f\u3000\r\n]+|[\-\u2010-\u2015\u2212.])"
+CARD_RX = re.compile(
+    r"(?<![\w$.,/\-])(?:"
+    r"\d{4}" + _CARD_SEP + r"\d{4}" + _CARD_SEP + r"\d{4}" + _CARD_SEP + r"\d{4}(?:" + _CARD_SEP + r"\d{3})?"
+    r"|\d{4}" + _CARD_SEP + r"\d{6}" + _CARD_SEP + r"\d{4,5}"
+    r"|\d{4}" + _CARD_SEP + r"\d{4}" + _CARD_SEP + r"\d{4}"
+    r"|\d{4}" + _CARD_SEP + r"\d{4}" + _CARD_SEP + r"\d{4}" + _CARD_SEP + r"\d{1,3}"
+    r")(?!\d|[.,]\d)")
+
+# Card statements often name the cardholder separately.
+_CARD_HOLDER_LABEL = r"(?i:card[ \t-]*(?:member|holder)s?|card[ \t-]*owner)"
+_NAME_PART = r"[A-ZÀ-ÞʻĀĒĪŌŪ][\wʻ'’\-]*"
+CARD_HOLDER_RX = re.compile(
+    r"\b(" + _CARD_HOLDER_LABEL + r"(?:[ \t]+(?i:name))?(?:[ \t]*[:#\-–][ \t]*|[ \t]+|\r?\n))"
+    r"(" + _NOT_LABEL + _NAME_PART +
+    r"(?:(?:,[ \t]*|[ \t]+)" + _NOT_LABEL + _NAME_PART + r"\.?){0,4})")
+_CARD_GENERIC = {
+    "service", "services", "agreement", "benefits", "benefit", "notice", "notices", "information",
+    "info", "rewards", "support", "assistance", "terms", "statement", "statements", "signature",
+    "copy", "phone", "number", "care", "protection", "privileges", "offers", "center", "customer",
+    "id", "account", "card", "cards", "the", "and", "or", "is", "are", "please", "authorization",
+    "balance", "credit", "payment", "payments", "billing", "address", "previous", "new", "minimum",
+}
+
+# Remaining identifier digits, such as "Account ending in: 7788".
+ENDING_ID_RX = re.compile(
+    r"(?i)\b((?:ending|ends|ended)[ \t]+(?:in|with)[ \t]*[:#\-–]?[ \t]*(?:\r?\n[ \t]*)?"
+    r"|last[ \t]+(?:4|four)(?:[ \t]+digits)?[ \t]*[:#\-–]?[ \t]*)"
+    r"((?:[x*•]+[ \t\-]*)*\d{3,6})(?![\w/%]|[.,\-]\d)")
+_PERIOD_BEFORE = re.compile(
+    r"(?i)\b(?:year|month|week|quarter|period|fiscal|term|season|fy|date|coverage)"
+    r"(?:[ \t]+\w+)?[ \t]*$")
+
+
+def _card_holders(text):
+    """Yield (start, end, name) for names identified as cardholders."""
+    for m in CARD_HOLDER_RX.finditer(text):
+        start, end = m.start(2), m.end(2)
+        value = text[start:end]
+        # Do not consume the next field or generic headings such as "Cardmember Services".
+        stops = set(_CARD_GENERIC)
+        parts = list(re.finditer(r"[^\s,]+", value))
+        cut = len(value)
+        for i, part in enumerate(parts):
+            word = part.group().rstrip(".").lower()
+            if word in stops:
+                cut = part.start()
+                break
+        value = value[:cut].rstrip(" ,")
+        if value.endswith(".") and not re.search(r"(?:^|[ ,])[A-Z]\.$", value):
+            value = value[:-1]
+        if len(value) >= 2:
+            yield start, start + len(value), value
+
+
+def _ending_ids(text):
+    for m in ENDING_ID_RX.finditer(text):
+        prefix = m.group(1).lower()
+        if prefix.startswith("end") and _PERIOD_BEFORE.search(text[max(0, m.start() - 30):m.start()]):
+            continue
+        yield m
+
+
 _PROVIDER_CTX = re.compile(r"(?i)(provider|therapist|rbt|bcba|staff|supervisor|rendering|referring|payer|payor|"
                            r"employee|technician|clinician|company|biller|signed|user)\s*$")
 
@@ -384,6 +453,13 @@ def scrub_text(text, cfg, names, rules=None, collect=None):
         if rule == "diagnosis_code" and not cfg.get("redact_diagnosis", True):
             return False
         return rules.get(rule, True)
+
+    if on("labeled_name"):
+        for start, end, name in reversed(list(_card_holders(s))):
+            ini = to_initials(name, cfg)
+            names.add(name, ini)
+            findings.append(("labeled_name", name, ini))
+            s = s[:start] + ini + s[end:]
 
     if on("labeled_name"):
         def _ln(m):
@@ -414,6 +490,17 @@ def scrub_text(text, cfg, names, rules=None, collect=None):
             findings.append(("labeled_id", m.group(2), blank))
             return m.group(1) + blank
         s = RX["labeled_id"].sub(_lid, s)
+
+    if on("labeled_id"):
+        for m in reversed(list(_ending_ids(s))):
+            findings.append(("labeled_id", m.group(2), blank))
+            s = s[:m.start(2)] + blank + s[m.end(2):]
+
+    if on("credit_card"):
+        def _card(m):
+            findings.append(("credit_card", m.group(0), blank))
+            return blank
+        s = CARD_RX.sub(_card, s)
 
     if on("phone"):
         def _ph(m):
@@ -452,6 +539,8 @@ def collect_labeled_names(text, cfg, names):
         if _PROVIDER_CTX.search(text[max(0, m.start() - 30):m.start()]):
             continue
         names.add(m.group(2))
+    for _, _, name in _card_holders(text):
+        names.add(name)
 
 
 # ---------------------------------------------------------- table engine

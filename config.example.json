@@ -20,7 +20,8 @@
     "known_names": true,
     "address": true,
     "long_number": true,
-    "diagnosis_code": true
+    "diagnosis_code": true,
+    "credit_card": true
   },
   "_help_headers": "Add lower-case words here if a report uses column names the tool doesn't recognize. Example: \"extra_blank_headers\": [\"auth holder\", \"payer id\"]",
   "extra_name_headers": [],

@@ -29,7 +29,7 @@ PAGE = open(os.path.join(HERE, "phi_redactor", "page.html"), encoding="utf-8").r
 
 def pick_file_mac():
     """Native macOS 'Choose a file' window (runs locally via AppleScript)."""
-    script = ('set f to choose file with prompt "Choose a spreadsheet, CSV, Word or PDF file to redact"\n'
+    script = ('set f to choose file with prompt "Choose a spreadsheet, CSV, Word, PDF or picture file to redact"\n'
               'return POSIX path of f')
     try:
         r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=600)
@@ -59,7 +59,7 @@ class Handler(BaseHTTPRequestHandler):
     def _send(self, code, body, ctype="application/json"):
         data = body.encode("utf-8") if isinstance(body, str) else body
         self.send_response(code)
-        self.send_header("Content-Type", ctype + "; charset=utf-8")
+        self.send_header("Content-Type", ctype if ctype.startswith("image/") else ctype + "; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Frame-Options", "DENY")
@@ -87,6 +87,9 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path == "/":
             return self._send(200, PAGE, "text/html")
+        if path == "/assets/island_aba_logo.png":
+            with open(os.path.join(HERE, "phi_redactor", "island_aba_logo.png"), "rb") as f:
+                return self._send(200, f.read(), "image/png")
         if path == "/api/ping":
             return self._json({"app": "phi-redactor", "version": __version__,
                                "page_open": time.time() - STATE["last_poll"] < 5})
@@ -106,17 +109,26 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         try:
             body = self._body()
+            if path in ("/api/upload", "/api/review", "/api/save", "/api/download", "/api/copy", "/api/reset"):
+                from phi_redactor import review
+                if path == "/api/upload":
+                    return self._json(review.upload(body))
+                if path == "/api/review":
+                    return self._json(review.create_review(body))
+                if path == "/api/reset":
+                    return self._json(review.reset())
+                return self._json(review.release(body, path.rsplit("/", 1)[1]))
             if path == "/api/queue":  # used by the desktop app when a file is dropped on it
                 p = body.get("path")
                 if p:
                     STATE["pending"].append(p)
                 return self._json({"ok": True})
             if path == "/api/analyze":
-                rep = process(body["path"], load_config(), body.get("overrides"), write=False)
+                rep = process(body["path"], load_config(), body.get("overrides"), write=False, mode=body.get("mode", "phi"))
                 rep["path"] = os.path.abspath(os.path.expanduser(body["path"]))
                 return self._json(rep)
             if path == "/api/redact":
-                rep = process(body["path"], load_config(), body.get("overrides"), write=True)
+                rep = process(body["path"], load_config(), body.get("overrides"), write=True, mode=body.get("mode", "phi"))
                 rep["output_name"] = os.path.basename(rep["output"])
                 return self._json(rep)
             if path == "/api/reveal":
@@ -130,6 +142,8 @@ class Handler(BaseHTTPRequestHandler):
                     subprocess.run(["open", p])
                 return self._json({"ok": True})
             if path == "/api/quit":
+                from phi_redactor import review
+                review.cleanup()
                 self._json({"ok": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return

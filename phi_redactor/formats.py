@@ -7,7 +7,7 @@ import os
 import re
 
 from . import __version__
-from .taxmode import looks_like_tax, run as tax_run, TAX_RULE_LABELS
+from .taxmode import TAX_RULE_LABELS
 from .core import (NameBook, analyze_table, harvest_names, transform_table, scrub_text,
                    collect_labeled_names, output_path, TEXT_RULE_LABELS, CATEGORY_LABELS, ACTION_LABELS)
 
@@ -183,7 +183,8 @@ def _xls(path, cfg, overrides, write):
 # ------------------------------------------------------------------- CSV
 
 def _read_text(path):
-    raw = open(path, "rb").read()
+    with open(path, "rb") as source_file:
+        raw = source_file.read()
     for enc in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
         try:
             return raw.decode(enc), ("utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else enc)
@@ -397,19 +398,70 @@ def _pdf(path, cfg, overrides, write):
         raise RedactError(f"Couldn't open this PDF ({type(e).__name__}).")
     if doc.needs_pass:
         raise RedactError("This PDF is password-protected. Remove the password first, then try again.")
-    texts = [page.get_text("text") for page in doc]
-    mode = (overrides or {}).get("mode") or cfg.get("pdf_mode", "auto")
-    is_tax = mode == "tax" or (mode == "auto" and looks_like_tax(texts))
-    cfg["_pdf_mode_detected"] = "tax" if is_tax else "standard"
+    from .taxmode import looks_like_tax, run as tax_run
+    pdf_mode = (overrides or {}).get("mode") or cfg.get("pdf_mode", "auto")
+    initial_texts = [page.get_text("text") for page in doc]
+    is_tax = pdf_mode == "tax" or (pdf_mode == "auto" and looks_like_tax(initial_texts))
     if is_tax:
-        stats, warnings, out, renamed, trules = tax_run(path, doc, pymupdf, cfg, overrides, write, output_path)
+        topts = dict(overrides or {})
+        extra = list(topts.get("extra_terms") or [])
+        if extra:
+            topts["names"] = "\n".join([str(topts.get("names") or "")] + extra)
+            tr = dict(topts.get("text_rules") or {})
+            tr["names"] = True
+            topts["text_rules"] = tr
+        stats, warnings, out, renamed, trules = tax_run(path, doc, pymupdf, cfg, topts, write, output_path)
+        cfg["_pdf_mode_detected"] = "tax"
         cfg["_tax_rules"] = trules
+        warnings.append("Tax & financial PDF mode usually keeps names and may keep the last four digits of "
+                        "account numbers. Use Personal / Financial mode to hide those details.")
+        if write and out:
+            from .expanded import sanitize_pdf_rebuild
+            # Flatten pages containing images so embedded pictures are checked as well.
+            if any(p.get_images() for p in pymupdf.open(path)):
+                from . import media as M
+                from .personal import Personal
+                engine = Personal(overrides)
+                sd = pymupdf.open(out)
+                od = pymupdf.open()
+                try:
+                    for pi, page in enumerate(sd):
+                        if page.get_images():
+                            img = M.render_page(page)
+                            _, ol, _ = M.ocr(img)
+                            engine.learn([l["text"] for l in ol])
+                            img, st, ws, _ = M.redact_picture(img, engine, "Page %d" % (pi + 1))
+                            warnings.extend(ws)
+                            warnings.append(M.OCR_WARNING)
+                            for k, v in st.items():
+                                stats["other"]["image items redacted"] = stats["other"].get("image items redacted", 0) + v
+                            M.add_flat_page(od, img, page.rect.width, page.rect.height)
+                        else:
+                            od.insert_pdf(sd, from_page=pi, to_page=pi)
+                    M.clear_pdf_metadata(od)
+                    od.save(out + ".tmp", garbage=4, deflate=True, clean=True)
+                finally:
+                    sd.close()
+                    od.close()
+                os.replace(out + ".tmp", out)
+            sanitize_pdf_rebuild(out)
+        elif any(p.get_images() for p in pymupdf.open(path)):
+            warnings.append("This PDF contains pictures. They will be checked with OCR when the redacted copy is created.")
         return [], stats, warnings, out, renamed
-    chars = sum(len(t.strip()) for t in texts)
-    if chars < 40 * max(1, len(doc)):
-        raise RedactError("This PDF looks like a scan or a picture (there's almost no real text in it). "
-                          "This tool can't safely redact scanned PDFs. Ask for the original Excel/CSV "
-                          "export instead, or black out the PHI by hand.")
+    from . import media as M
+    texts = [page.get_text("text") for page in doc]
+    visual_pages = set()
+    for pi, page in enumerate(doc):
+        if M.is_scanned(page) or list(page.annots() or []) or list(page.widgets() or []):
+            visual_pages.add(pi)
+            from .financial import OCRMissing
+            try:
+                _, ol, _ = M.ocr(M.render_page(page))
+            except OCRMissing as e:
+                doc.close()
+                raise RedactError(str(e))
+            ocr_text = "\n".join(l["text"] for l in ol)
+            texts[pi] = (texts[pi] + "\n" + ocr_text).strip()
     warnings = []
     names = NameBook(cfg)
     rules = _rules(cfg, overrides)
@@ -511,16 +563,80 @@ def _pdf(path, cfg, overrides, write):
             warnings.append(f"{len(left)} item(s) were still found in the PDF text after redaction. "
                             "Do NOT share this PDF; check it by hand or use the Excel/CSV export instead.")
             _bump(stats, "items still found after redaction (see warning)", len(left))
-    if any(len(p.get_images()) for p in pymupdf.open(path)):
-        warnings.append("This PDF has pictures (logos, signatures or scanned parts). Text inside pictures "
-                        "can't be checked. Look at them before sharing.")
+    if visual_pages:
+        from .expanded import sanitize_pdf_rebuild
+        engine = M.ClientEngine(cfg, overrides, names=names)
+        all_lines = [line for t in texts for line in t.splitlines()]
+        engine.learn(all_lines)
+        source = pymupdf.open(out if write else path)
+        dest = pymupdf.open()
+        try:
+            for pi, page in enumerate(source):
+                if pi in visual_pages:
+                    img = M.render_page(page)
+                    img, st, ws, _ = M.redact_picture(img, engine, "Page %d" % (pi + 1))
+                    for k, v in st.items():
+                        if k == "barcode":
+                            _bump(stats, "barcodes or QR codes covered", v)
+                        else:
+                            # Text already counted above may also be found by OCR.
+                            # Count OCR findings only for pages without a text layer.
+                            original_text = pymupdf.open(path)
+                            try:
+                                had_text = bool(original_text[pi].get_text("text").strip())
+                            finally:
+                                original_text.close()
+                            if not had_text:
+                                stats["text"][k] = stats["text"].get(k, 0) + v
+                    warnings.extend(ws)
+                    M.add_flat_page(dest, img, page.rect.width, page.rect.height)
+                    _bump(stats, "pages read with OCR (scan/picture)", 1)
+                else:
+                    dest.insert_pdf(source, from_page=pi, to_page=pi)
+            warnings.append(M.OCR_WARNING)
+            if write:
+                tmp = out + ".tmp"
+                M.clear_pdf_metadata(dest)
+                dest.save(tmp, garbage=4, deflate=True, clean=True)
+                os.replace(tmp, out)
+        finally:
+            source.close()
+            dest.close()
+    if write and out:
+        from .expanded import sanitize_pdf_rebuild
+        sanitize_pdf_rebuild(out)
+    if not write:
+        doc.close()
     return [p for _, _, _, p in tables], stats, warnings, out, renamed
-
 
 HANDLERS = {".xlsx": _xlsx, ".xlsm": _xlsx, ".xls": _xls, ".csv": _csv, ".txt": _txt, ".docx": _docx, ".pdf": _pdf}
 
 
-def process(path, cfg, overrides=None, write=False):
+def _process_financial(path, ext, cfg, overrides, write):
+    from .financial import process_financial, OCRMissing, FIN_RULE_LABELS, FIN_EXTS, _rules as _frules
+    if ext not in FIN_EXTS:
+        raise RedactError("Financial / Insurance mode works with PDFs (text or scanned), pictures "
+                          "(.png, .jpg, .tif) and .txt files. Switch to PHI mode for spreadsheets and Word files.")
+    names = NameBook(cfg)
+    try:
+        stats, warnings, other, out = process_financial(
+            path, cfg, overrides, write, lambda e: output_path(path, names, cfg, ext=e)[0])
+    except OCRMissing as e:
+        raise RedactError(str(e))
+    except ValueError as e:
+        raise RedactError(str(e))
+    report = {
+        "ok": True, "mode": "financial", "format": ext.lstrip("."), "file_name": os.path.basename(path),
+        "tables": [], "text_findings": stats, "other": other, "text_rule_labels": FIN_RULE_LABELS,
+        "text_rules": _frules(overrides), "action_labels": ACTION_LABELS,
+        "total_changes": sum(stats.values()), "warnings": warnings, "output": out, "renamed": False,
+    }
+    if write:
+        report["log"] = write_log(path, out, report)
+    return report
+
+
+def _process_existing(path, cfg, overrides=None, write=False, mode="phi"):
     """Analyze (write=False) or redact (write=True) one file.
     Returns a report dict that never contains cell values except
     already-redacted samples (initials)."""
@@ -528,10 +644,17 @@ def process(path, cfg, overrides=None, write=False):
     if not os.path.isfile(path):
         raise RedactError("That file doesn't exist anymore. Try choosing it again.")
     ext = os.path.splitext(path)[1].lower()
+    if mode == "financial":
+        if os.path.splitext(path)[0].endswith("_REDACTED"):
+            raise RedactError("This file is already a _REDACTED copy. Choose the original file instead.")
+        return _process_financial(path, ext, copy.deepcopy(cfg), overrides, write)
+    if ext in (".png", ".jpg", ".jpeg", ".tif", ".tiff"):
+        raise RedactError("Pictures can only be redacted in Financial / Insurance mode (choose it at the top). "
+                          "For client PHI, ask for the original Excel/CSV export or black it out by hand in Preview.")
     if ext not in HANDLERS:
-        raise RedactError(f"This tool works with Excel (.xlsx, .xls), CSV, Word (.docx) and text PDFs. "
+        raise RedactError(f"This tool works with Excel, CSV, Word (.docx), PDF, text and pictures. "
                           f"'{ext or 'no extension'}' files aren't supported.")
-    if os.path.splitext(path)[0].endswith(("_REDACTED", " - REDACTED")):
+    if os.path.splitext(path)[0].endswith("_REDACTED"):
         raise RedactError("This file is already a _REDACTED copy. Choose the original file instead.")
     cfg = copy.deepcopy(cfg)
     plans, stats, warnings, out, renamed = HANDLERS[ext](path, cfg, overrides, write)
@@ -590,13 +713,17 @@ def write_log(src, out, report):
                              f"- {c['count']} cell(s)")
     if not any_col:
         lines.append("  (no whole columns redacted)")
+    labels = report.get("text_rule_labels") or TEXT_RULE_LABELS
     lines += ["", "PATTERNS FOUND INSIDE OTHER TEXT"]
     if report["text_findings"]:
         for k, v in sorted(report["text_findings"].items()):
-            lines.append(f"  {report['text_rule_labels'].get(k, k)}: {v}")
+            lines.append(f"  {labels.get(k, k)}: {v}")
     else:
         lines.append("  (none)")
-    off = [report["text_rule_labels"][k] for k, v in report["text_rules"].items() if not v]
+    labels = report.get("text_rule_labels") or TEXT_RULE_LABELS
+    if report.get("mode") == "financial":
+        lines.insert(4, "Mode: Financial / Insurance")
+    off = [labels.get(k, k) for k, v in report["text_rules"].items() if not v]
     if off:
         lines.append("  Turned off for this file: " + "; ".join(off))
     if report["other"]:
@@ -611,3 +738,102 @@ def write_log(src, out, report):
     with open(log_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     return log_path
+
+
+def process(path, cfg, overrides=None, write=False, mode="phi"):
+    """Analyze or redact a file locally. Original files are never modified."""
+    import shutil
+    import tempfile
+    from . import media as M
+    from . import expanded as E
+    from .financial import OCRMissing
+    from .personal import LABELS
+
+    path = os.path.abspath(os.path.expanduser(path))
+    if not os.path.isfile(path):
+        raise RedactError("That file doesn't exist anymore. Try choosing it again.")
+    ext = os.path.splitext(path)[1].lower()
+    if mode not in ("phi", "financial"):
+        raise RedactError("Choose Client PHI or Personal / Financial mode.")
+    if os.path.splitext(path)[0].endswith("_REDACTED"):
+        raise RedactError("This file is already a _REDACTED copy. Choose the original file instead.")
+
+    image_exts = M.IMAGE_EXTS
+    try:
+        if mode == "financial" or ext in image_exts:
+            if ext not in tuple(HANDLERS) + tuple(image_exts):
+                raise RedactError("This tool works with Excel, CSV, Word (.docx), PDF, text and pictures. "
+                                  "'%s' files aren't supported." % (ext or "no extension"))
+            if mode == "financial":
+                r = E.process_personal(path, copy.deepcopy(cfg), overrides, write)
+            else:
+                r = E.process_visual(path, copy.deepcopy(cfg), overrides, write, "phi")
+            labels = LABELS if mode == "financial" else TEXT_RULE_LABELS
+            stats = r["stats"]
+            other = dict(r["other"])
+            text_findings = {}
+            for k, v in stats.items():
+                if k in labels:
+                    text_findings[k] = v
+                else:
+                    other[k] = other.get(k, 0) + v
+            rep = {
+                "ok": True, "mode": mode, "format": ext.lstrip("."), "file_name": os.path.basename(path),
+                "tables": [], "text_findings": text_findings, "other": other,
+                "text_rule_labels": labels, "text_rules": r["rules"], "action_labels": ACTION_LABELS,
+                "total_changes": sum(v for k, v in stats.items()),
+                "warnings": list(dict.fromkeys(r["warnings"])), "output": r["out"],
+                "renamed": r["renamed"],
+            }
+            rep["needs_manual_review"] = any(
+                w.startswith(("NEEDS MANUAL REVIEW", "REMOVED PICTURE")) for w in rep["warnings"])
+            if write:
+                rep["log"] = write_log(path, r["out"], rep)
+            return rep
+
+        # Build the same final copy for preview, in a private temporary folder.
+        if not write and ext in HANDLERS:
+            with tempfile.TemporaryDirectory(prefix="phi-preview-") as td:
+                temp_src = os.path.join(td, os.path.basename(path))
+                shutil.copy2(path, temp_src)
+                rep = process(temp_src, cfg, overrides, write=True, mode=mode)
+                rep["output"] = None
+                rep.pop("log", None)
+                return rep
+
+        rep = _process_existing(path, cfg, overrides, write=write, mode=mode)
+        if write and rep.get("ok"):
+            try:
+                E.sanitize_client_file(path, rep, copy.deepcopy(cfg), overrides)
+                # Remove card numbers or user-supplied details from the output filename as well.
+                out = rep["output"]
+                folder, base = os.path.split(out)
+                stem, suffix = os.path.splitext(base)
+                engine = M.ClientEngine(cfg, overrides)
+                clean, counts = E.client_additions(stem, engine)
+                if clean != stem:
+                    clean = clean.replace(cfg["blank_text"], "X")
+                    newout = os.path.join(folder, clean + suffix)
+                    os.replace(out, newout)
+                    rep["output"] = out = newout
+                    rep["renamed"] = True
+                old_log = rep.pop("log", None)
+                if old_log and os.path.exists(old_log):
+                    os.remove(old_log)
+                rep["needs_manual_review"] = any(
+                    w.startswith(("NEEDS MANUAL REVIEW", "REMOVED PICTURE")) or "still found" in w
+                    for w in rep["warnings"])
+                rep["log"] = write_log(path, out, rep)
+            except Exception:
+                # Do not leave an incompletely sanitized copy available.
+                out = rep.get("output")
+                if out and os.path.abspath(out) != path and os.path.exists(out):
+                    os.remove(out)
+                raise
+        return rep
+    except RedactError:
+        raise
+    except OCRMissing as e:
+        raise RedactError(str(e))
+    except ValueError as e:
+        raise RedactError(str(e))

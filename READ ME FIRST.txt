@@ -1,7 +1,8 @@
 PHI Redactor - quick start
 
 1. Double-click "install.command" (if blocked: right-click it > Open > Open).
-2. Drag any spreadsheet / CSV / Word / PDF onto the "PHI Redactor" icon on your Desktop.
-3. Check the preview, click "Create redacted copy", and spot-check the new _REDACTED file before sharing.
+2. Open the "PHI Redactor" icon and choose Client PHI or Personal / Financial.
+3. Choose a file, drop it on the page, or paste text.
+4. Review the redacted copy, confirm you checked it, then save, download or copy it.
 
 Everything runs on your Mac. Nothing is uploaded. Full details: README.md

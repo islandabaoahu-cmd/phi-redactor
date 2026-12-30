@@ -24,6 +24,7 @@ TAX_RULE_LABELS = {
     "address": "Street addresses / City, HI ZIP",
     "header_zone": "Always black out the top-right 'Your social security number' box",
     "names": "Names (off by default; type the names to hide below)",
+    "card_details": "Cardmember names and digits after ending in",
 }
 TAX_DEFAULT_RULES = {k: True for k in TAX_RULE_LABELS}
 TAX_DEFAULT_RULES["names"] = False
@@ -193,6 +194,12 @@ def _find(line, rules, names_rx):
     if rules.get("names") and names_rx is not None:
         for m in names_rx.finditer(line):
             add("names", m.start(), m.end())
+    if rules.get("card_details", True):
+        from .core import _card_holders, _ending_ids
+        for s, e, _ in _card_holders(line):
+            add("card_details", s, e)
+        for m in _ending_ids(line):
+            add("card_details", m.start(2), m.end(2))
     return out
 
 
@@ -299,6 +306,9 @@ def run(path, doc, pymupdf, cfg, overrides, write, output_path_fn):
     for k, v in ((overrides or {}).get("text_rules") or {}).items():
         if k in rules:
             rules[k] = bool(v)
+    overrides_rules = (overrides or {}).get("text_rules") or {}
+    if overrides_rules.get("labeled_name") is False and overrides_rules.get("labeled_id") is False:
+        rules["card_details"] = False
     names = list(cfg.get("tax_names") or []) + [
         n for n in re.split(r"[,\n;]", (overrides or {}).get("names") or "")]
     nrx = _names_rx(names)
@@ -315,6 +325,12 @@ def run(path, doc, pymupdf, cfg, overrides, write, output_path_fn):
     stats = {"columns": {}, "text": {}, "other": {}}
     warnings = list(rules_warn)
     picture_pages = []
+    card_holders = []
+    if rules.get("card_details", True):
+        from .core import _card_holders
+        for pg in doc:
+            for line, _ in _lines(pg):
+                card_holders.extend(name for _, _, name in _card_holders(line))
     for pi, page in enumerate(doc):
         txt = page.get_text("text").strip()
         imgs = page.get_images()
@@ -330,6 +346,13 @@ def run(path, doc, pymupdf, cfg, overrides, write, output_path_fn):
                     break
         lines = _lines(page)
         spans = [(li, r, a, b) for li, (line, _) in enumerate(lines) for r, a, b in _find(line, rules, nrx)]
+        if rules.get("card_details", True):
+            from .core import _card_holders
+            holders = set(card_holders)
+            for name in holders:
+                for li, (line, _) in enumerate(lines):
+                    for m in re.finditer(re.escape(name), line, re.I):
+                        spans.append((li, "card_details", m.start(), m.end()))
         spans += _proximity(lines, rules)
         seen = set()
         for li, rule, a, b in spans:
